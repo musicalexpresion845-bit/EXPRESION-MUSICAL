@@ -22255,7 +22255,7 @@ async function cargarHistorialCompleto(estudianteId) {
     }
 
     // 🔥 USAR LA FUNCIÓN MAESTRA (por asistencias, NO por calendario)
-    const semanaActual = calcularSemanaActualEstudiante(estudiante);
+   const semanaActual = await calcularSemanaActualEstudiante(estudiante);
 
     renderHistorialCompleto(container, temarioEncontrado, semanaActual, instrumentoBuscado, nivelEstudiante);
 }
@@ -22400,9 +22400,9 @@ function calcularSemanaPorCalendario(estudiante) {
 }
 
 // 🔥 Función que usa el Bloque 6: delega a la función maestra
-function calcularSemanaActualEstudiante(estudiante) {
+async function calcularSemanaActualEstudiante(estudiante) {
     if (typeof window.calcularSemanaPorAsistencias === 'function') {
-        return window.calcularSemanaPorAsistencias(estudiante);
+        return await window.calcularSemanaPorAsistencias(estudiante);
     }
     // Fallback por si el Bloque 9 aún no cargó
     try {
