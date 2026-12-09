@@ -21485,8 +21485,9 @@ function renderGrabaciones(grabaciones, container) {
 // 20. TEMARIO - CORREGIDO CON RENDERIZADO DE MATERIAL MEJORADO
 // =====================================================
 
-function iniciarTemarioTiempoReal(estudianteId, instrumentoForzado) {
-    console.log('📖 Cargando temario (desde localStorage)');
+async function iniciarTemarioTiempoReal(estudianteId, instrumentoForzado) {
+    console.log('📖 Cargando temario (Firebase + localStorage):', estudianteId);
+    
     let estudiante = datosEstudianteCache;
     if (!estudiante || estudiante.id != estudianteId) {
         const inscriptions = JSON.parse(localStorage.getItem('inscriptions') || '[]');
@@ -21521,13 +21522,60 @@ function iniciarTemarioTiempoReal(estudianteId, instrumentoForzado) {
         return;
     }
 
-    const temarios = JSON.parse(localStorage.getItem('temarios') || '[]');
-    const temario = temarios.find(t => t.instrumento === instrumento && t.nivel === nivel);
-    renderTemario(estudianteId, temario || null);
-    console.log(`✅ Temario cargado para: ${instrumento} - Nivel ${nivel}`);
+    // PASO 1: Mostrar lo que hay en localStorage (rápido, aunque sea viejo)
+    const temariosLocales = JSON.parse(localStorage.getItem('temarios') || '[]');
+    const temarioLocal = temariosLocales.find(t => t.instrumento === instrumento && t.nivel === nivel);
+    if (temarioLocal) {
+        renderTemario(estudianteId, temarioLocal);
+    }
+
+    // PASO 2: Consultar Firebase (si está disponible)
+    if (!window.db) {
+        console.log('⚠️ Firebase no disponible, usando solo localStorage');
+        return;
+    }
+
+    try {
+        console.log('☁️ Sincronizando temarios desde Firebase...');
+        const snapshot = await window.db.collection('temarios').get();
+        
+        const temariosFirebase = [];
+        snapshot.forEach(doc => {
+            temariosFirebase.push({ id: doc.id, ...doc.data() });
+        });
+
+        console.log(`✅ ${temariosFirebase.length} temarios desde Firebase`);
+
+        // PASO 3: Fusionar con localStorage (no borra, solo agrega/actualiza)
+        let temariosEnLocal = JSON.parse(localStorage.getItem('temarios') || '[]');
+        temariosFirebase.forEach(t => {
+            const idx = temariosEnLocal.findIndex(local => 
+                local.id === t.id || 
+                (local.instrumento === t.instrumento && local.nivel === t.nivel)
+            );
+            if (idx === -1) {
+                temariosEnLocal.push(t);
+            } else {
+                temariosEnLocal[idx] = t;
+            }
+        });
+        localStorage.setItem('temarios', JSON.stringify(temariosEnLocal));
+
+        // PASO 4: Buscar el temario del estudiante en la lista fusionada
+        const temarioFinal = temariosEnLocal.find(t => t.instrumento === instrumento && t.nivel === nivel);
+        
+        // PASO 5: Re-renderizar con los datos actualizados
+        renderTemario(estudianteId, temarioFinal || null);
+        
+        console.log(`✅ Temario actualizado para: ${instrumento} - Nivel ${nivel}`);
+
+    } catch (e) {
+        console.error('❌ Error sincronizando temarios desde Firebase:', e);
+        // No hacer nada: se queda con lo que había en localStorage
+    }
 }
 
-function renderTemario(estudianteId, temario) {
+async function renderTemario(estudianteId, temario) {
     let estudiante = datosEstudianteCache;
     if (!estudiante || estudiante.id != estudianteId) {
         const inscriptions = JSON.parse(localStorage.getItem('inscriptions') || '[]');
@@ -21536,7 +21584,7 @@ function renderTemario(estudianteId, temario) {
         datosEstudianteCache = estudiante;
     }
 
-  const semana = calcularSemanaActualEstudiante(estudiante);
+  const semana = await calcularSemanaActualEstudiante(estudiante);
 
     document.getElementById('semanaActualTitulo').textContent = `Semana ${semana}`;
     document.getElementById('progresoSemana').textContent = `Semana ${semana} de 44`;
