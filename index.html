@@ -25658,23 +25658,51 @@ function calcularAsistenciasEstudiante(estudianteId) {
     }
 }
 // 🔥 Esta es la FUNCIÓN MAESTRA real. Todos los paneles la usan.
-function calcularSemanaPorAsistencias(estudiante) {
+async function calcularSemanaPorAsistencias(estudiante) {
     if (!estudiante) return 1;
 
     try {
-        // Acepta .id, .idOriginal o .studentId
         const idEst = estudiante.idOriginal || estudiante.id || estudiante.studentId;
         if (!idEst) return 1;
 
-        // Contar asistencias válidas (presente o reposición)
-        const historial = JSON.parse(localStorage.getItem('historialAsistencia') || '[]');
+        let historial = [];
+        let deFirebase = false;
+        
+        if (window.db) {
+            try {
+                const snapshot = await window.db.collection('asistencia').get();
+                snapshot.forEach(doc => {
+                    const data = doc.data();
+                    if (String(data.studentId) === String(idEst)) {
+                        historial.push({ id: doc.id, ...data });
+                    }
+                });
+                deFirebase = true;
+                console.log(`📊 [Semana] ${historial.length} asistencias del estudiante ${idEst} desde Firebase`);
+                
+                let historialLocal = JSON.parse(localStorage.getItem('historialAsistencia') || '[]');
+                historial.forEach(r => {
+                    const idx = historialLocal.findIndex(h => String(h.id) === String(r.id));
+                    if (idx === -1) historialLocal.push(r);
+                    else historialLocal[idx] = r;
+                });
+                localStorage.setItem('historialAsistencia', JSON.stringify(historialLocal));
+                
+            } catch (e) {
+                console.warn('⚠️ Error leyendo Firebase, usando localStorage:', e);
+            }
+        }
+
+        if (!deFirebase) {
+            historial = JSON.parse(localStorage.getItem('historialAsistencia') || '[]');
+            historial = historial.filter(r => String(r.studentId) === String(idEst));
+            console.log(`📦 [Semana] ${historial.length} asistencias del estudiante ${idEst} desde localStorage`);
+        }
+
         const asistencias = historial.filter(r =>
-            String(r.studentId) === String(idEst) &&
             (r.estado === 'presente' || r.estado === 'reposicion')
         ).length;
 
-        // Plan: 2+ días → semanal (2 asistencias = 1 semana)
-        //       1 día   → 1 asistencia = 1 semana
         const diasClase = estudiante.academico?.dias?.length || 1;
         const esPlanSemanal = diasClase >= 2;
         const divisor = esPlanSemanal ? 2 : 1;
@@ -25683,12 +25711,16 @@ function calcularSemanaPorAsistencias(estudiante) {
         if (semana < 1) semana = 1;
         if (semana > 44) semana = 44;
 
+        console.log(`📅 [Semana] ${asistencias} asistencias ÷ ${divisor} + 1 = Semana ${semana}`);
         return semana;
+        
     } catch(e) {
         console.error('Error en calcularSemanaPorAsistencias:', e);
         return 1;
     }
 }
+
+window.calcularSemanaPorAsistencias = calcularSemanaPorAsistencias;
 
 // Exponer globalmente (para que el Bloque 6 la pueda usar)
 window.calcularSemanaPorAsistencias = calcularSemanaPorAsistencias;
