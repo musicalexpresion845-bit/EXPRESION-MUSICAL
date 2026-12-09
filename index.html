@@ -21270,13 +21270,37 @@ function renderPagos(estudianteId, pagos, container) {
 // 17. ASISTENCIA - SIN LISTENER
 // =====================================================
 
-function iniciarAsistenciaTiempoReal(estudianteId) {
-    console.log('📅 Cargando asistencia del estudiante (desde localStorage)');
+async function iniciarAsistenciaTiempoReal(estudianteId) {
+    console.log('📅 Cargando asistencia SOLO desde Firebase:', estudianteId);
     const container = document.getElementById('asistenciaEstudianteEnc');
     if (!container) return;
-    const historial = JSON.parse(localStorage.getItem('historialAsistencia') || '[]');
-    renderAsistencia(estudianteId, historial, container);
-    console.log('✅ Asistencia cargada desde localStorage');
+
+    container.innerHTML = '<p style="text-align:center;padding:20px;color:#888;"><i class="fas fa-spinner fa-spin"></i> Cargando desde Firebase...</p>';
+
+    if (!window.db) {
+        container.innerHTML = '<p style="text-align:center;padding:20px;color:#E63946;">⚠️ Firebase no disponible</p>';
+        return;
+    }
+
+    try {
+        const snapshot = await window.db.collection('asistencia').get();
+        
+        const registrosFirebase = [];
+        snapshot.forEach(doc => {
+            const data = doc.data();
+            if (String(data.studentId) === String(estudianteId)) {
+                registrosFirebase.push({ id: doc.id, ...data });
+            }
+        });
+
+        console.log(`✅ ${registrosFirebase.length} registros desde Firebase`);
+
+        renderAsistencia(estudianteId, registrosFirebase, container);
+
+    } catch (e) {
+        console.error('❌ Error Firebase:', e);
+        container.innerHTML = `<p style="text-align:center;padding:20px;color:#E63946;">❌ Error: ${e.message}</p>`;
+    }
 }
 
 function renderAsistencia(estudianteId, historial, container) {
