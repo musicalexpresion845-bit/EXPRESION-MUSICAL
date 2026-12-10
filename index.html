@@ -21588,21 +21588,43 @@ async function renderTemario(estudianteId, temario) {
         datosEstudianteCache = estudiante;
     }
 
-  const semana = await calcularSemanaActualEstudiante(estudiante);
+    const semana = await calcularSemanaActualEstudiante(estudiante);
 
     document.getElementById('semanaActualTitulo').textContent = `Semana ${semana}`;
     document.getElementById('progresoSemana').textContent = `Semana ${semana} de 44`;
     document.getElementById('progresoBar').style.width = `${(semana / 44) * 100}%`;
 
-    if (temario) {
-        const semanaData = temario.semanas.find(s => s.numero === semana);
+    if (temario && temario.semanas && temario.semanas.length > 0) {
+        // Buscar la semana exacta
+        let semanaData = temario.semanas.find(s => s.numero === semana);
+        
+        // 🔥 Si no existe la semana exacta, usar la última disponible
+        if (!semanaData) {
+            const semanasOrdenadas = [...temario.semanas].sort((a, b) => a.numero - b.numero);
+            const ultimaSemana = semanasOrdenadas[semanasOrdenadas.length - 1];
+            
+            if (ultimaSemana) {
+                semanaData = ultimaSemana;
+                document.getElementById('claseTema').textContent = ultimaSemana.tema || 'Sin tema';
+                document.getElementById('claseDescripcion').innerHTML = `
+                    <div style="padding:10px;background:#fff3cd;border-radius:6px;margin-bottom:10px;color:#856404;font-size:0.85rem;">
+                        ⚠️ <strong>Aviso:</strong> El docente aún no ha creado la Semana ${semana}. 
+                        Mostrando la última semana disponible (Semana ${ultimaSemana.numero}).
+                    </div>
+                    ${ultimaSemana.descripcion || 'Sin descripción'}
+                `;
+                const material = ultimaSemana.material || 'No especificado';
+                document.getElementById('claseMaterial').innerHTML = renderizarMaterial(material);
+                document.getElementById('clasePonderacion').textContent = `${ultimaSemana.ponderacion || 0} puntos`;
+                return;
+            }
+        }
+        
         if (semanaData) {
             document.getElementById('claseTema').textContent = semanaData.tema || 'Sin tema';
             document.getElementById('claseDescripcion').textContent = semanaData.descripcion || 'Sin descripción';
-            // 🔥 USAR LA NUEVA FUNCIÓN CON IFRAME
             const material = semanaData.material || 'No especificado';
-            const materialHtml = renderizarMaterial(material);
-            document.getElementById('claseMaterial').innerHTML = materialHtml;
+            document.getElementById('claseMaterial').innerHTML = renderizarMaterial(material);
             document.getElementById('clasePonderacion').textContent = `${semanaData.ponderacion} puntos`;
             return;
         }
