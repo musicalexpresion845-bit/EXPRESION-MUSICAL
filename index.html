@@ -21562,7 +21562,11 @@ async function iniciarTemarioTiempoReal(estudianteId, instrumentoForzado) {
         localStorage.setItem('temarios', JSON.stringify(temariosEnLocal));
 
         // PASO 4: Buscar el temario del estudiante en la lista fusionada
-        const temarioFinal = temariosEnLocal.find(t => t.instrumento === instrumento && t.nivel === nivel);
+        const normalizar = (str) => str?.toLowerCase().trim() || '';
+const temarioFinal = temariosEnLocal.find(t => 
+    normalizar(t.instrumento) === normalizar(instrumento) && 
+    normalizar(t.nivel) === normalizar(nivel)
+);
         
         // PASO 5: Re-renderizar con los datos actualizados
         renderTemario(estudianteId, temarioFinal || null);
