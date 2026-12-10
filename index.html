@@ -21486,7 +21486,7 @@ function renderGrabaciones(grabaciones, container) {
 // =====================================================
 
 async function iniciarTemarioTiempoReal(estudianteId, instrumentoForzado) {
-    console.log('📖 Cargando temario (Firebase + localStorage):', estudianteId);
+    console.log('📖 Cargando temario SOLO desde Firebase:', estudianteId);
     
     let estudiante = datosEstudianteCache;
     if (!estudiante || estudiante.id != estudianteId) {
@@ -21500,43 +21500,21 @@ async function iniciarTemarioTiempoReal(estudianteId, instrumentoForzado) {
     const instrumentoPrincipal = estudiante.musical?.instrumentoPrincipal || '';
     const instrumentoSecundario = estudiante.musical?.instrumentoSecundario || '';
 
-    let instrumento = instrumentoForzado || encargadoInstrumentoSeleccionado;
-    if (!instrumento) {
-        const temarios = JSON.parse(localStorage.getItem('temarios') || '[]');
-        let temarioEncontrado = temarios.find(t => t.instrumento === instrumentoPrincipal && t.nivel === nivel);
-        if (temarioEncontrado) {
-            instrumento = instrumentoPrincipal;
-        } else if (instrumentoSecundario && instrumentoSecundario !== 'Ninguno') {
-            temarioEncontrado = temarios.find(t => t.instrumento === instrumentoSecundario && t.nivel === nivel);
-            if (temarioEncontrado) {
-                instrumento = instrumentoSecundario;
-            }
-        }
-    }
-    if (!instrumento) {
-        instrumento = instrumentoPrincipal;
-    }
+    let instrumento = instrumentoForzado || encargadoInstrumentoSeleccionado || instrumentoPrincipal;
 
     if (!instrumento || !nivel) {
         document.getElementById('claseTema').textContent = '⚠️ No hay datos de instrumento o nivel';
         return;
     }
 
-    // PASO 1: Mostrar lo que hay en localStorage (rápido, aunque sea viejo)
-    const temariosLocales = JSON.parse(localStorage.getItem('temarios') || '[]');
-    const temarioLocal = temariosLocales.find(t => t.instrumento === instrumento && t.nivel === nivel);
-    if (temarioLocal) {
-        renderTemario(estudianteId, temarioLocal);
-    }
-
-    // PASO 2: Consultar Firebase (si está disponible)
     if (!window.db) {
-        console.log('⚠️ Firebase no disponible, usando solo localStorage');
+        console.warn('⚠️ Firebase no disponible');
+        document.getElementById('claseTema').textContent = '⚠️ Firebase no disponible';
         return;
     }
 
     try {
-        console.log('☁️ Sincronizando temarios desde Firebase...');
+        console.log('☁️ Consultando Firebase...');
         const snapshot = await window.db.collection('temarios').get();
         
         const temariosFirebase = [];
@@ -21545,37 +21523,42 @@ async function iniciarTemarioTiempoReal(estudianteId, instrumentoForzado) {
         });
 
         console.log(`✅ ${temariosFirebase.length} temarios desde Firebase`);
-
-        // PASO 3: Fusionar con localStorage (no borra, solo agrega/actualiza)
-        let temariosEnLocal = JSON.parse(localStorage.getItem('temarios') || '[]');
         temariosFirebase.forEach(t => {
-            const idx = temariosEnLocal.findIndex(local => 
-                local.id === t.id || 
-                (local.instrumento === t.instrumento && local.nivel === t.nivel)
-            );
-            if (idx === -1) {
-                temariosEnLocal.push(t);
-            } else {
-                temariosEnLocal[idx] = t;
-            }
+            console.log(`   → ${t.instrumento} - ${t.nivel} (${t.semanas?.length || 0} semanas)`);
         });
-        localStorage.setItem('temarios', JSON.stringify(temariosEnLocal));
 
-        // PASO 4: Buscar el temario del estudiante en la lista fusionada
+        // Buscar el temario del estudiante (normalizado)
         const normalizar = (str) => str?.toLowerCase().trim() || '';
-const temarioFinal = temariosEnLocal.find(t => 
-    normalizar(t.instrumento) === normalizar(instrumento) && 
-    normalizar(t.nivel) === normalizar(nivel)
-);
+        const instrNorm = normalizar(instrumento);
+        const nivelNorm = normalizar(nivel);
+
+        const temarioEncontrado = temariosFirebase.find(t => 
+            normalizar(t.instrumento) === instrNorm && 
+            normalizar(t.nivel) === nivelNorm
+        );
+
+        if (!temarioEncontrado) {
+            console.warn(`⚠️ No hay temario para: ${instrumento} - ${nivel}`);
+            const disponibles = temariosFirebase.map(t => `${t.instrumento} (${t.nivel})`);
+            document.getElementById('claseTema').textContent = `⚠️ No hay temario para ${instrumento} - ${nivel}`;
+            document.getElementById('claseDescripcion').textContent = `Disponibles: ${disponibles.join(', ') || 'ninguno'}`;
+            document.getElementById('claseMaterial').innerHTML = '--';
+            document.getElementById('clasePonderacion').textContent = '--';
+            return;
+        }
+
+        console.log(`🎯 Temario encontrado: ${temarioEncontrado.instrumento} - ${temarioEncontrado.nivel}`);
+        console.log(`   Semanas: ${temarioEncontrado.semanas?.length || 0}`);
         
-        // PASO 5: Re-renderizar con los datos actualizados
-        renderTemario(estudianteId, temarioFinal || null);
-        
-        console.log(`✅ Temario actualizado para: ${instrumento} - Nivel ${nivel}`);
+        // Renderizar directamente
+        renderTemario(estudianteId, temarioEncontrado);
 
     } catch (e) {
-        console.error('❌ Error sincronizando temarios desde Firebase:', e);
-        // No hacer nada: se queda con lo que había en localStorage
+        console.error('❌ Error consultando Firebase:', e);
+        document.getElementById('claseTema').textContent = `❌ Error: ${e.message}`;
+        document.getElementById('claseDescripcion').textContent = 'No se pudo cargar el temario desde Firebase';
+        document.getElementById('claseMaterial').innerHTML = '--';
+        document.getElementById('clasePonderacion').textContent = '--';
     }
 }
 
