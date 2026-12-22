@@ -9054,6 +9054,10 @@ function checkLoginStatus() {
     const userType = localStorage.getItem('userType');
     if (isLoggedIn && userType) {
         hideLogin();
+        // 🔥 NUEVO: Iniciar listener también al cargar con sesión activa
+        if (typeof iniciarListenerUsuario === 'function') {
+            setTimeout(iniciarListenerUsuario, 800);
+        }
     } else {
         showLogin();
     }
@@ -10945,20 +10949,165 @@ function detenerListenerUsuario() {
 }
 
 function mostrarMensajeInactivoYCerrarSesion() {
-    alert('🚫 Tu cuenta ha sido INACTIVADA o ELIMINADA por el administrador.\n\nSerás redirigido al login.');
-    try {
-        if (typeof cerrarSesion === 'function') {
-            cerrarSesion();
-        } else {
-            localStorage.removeItem('isLoggedIn');
-            localStorage.removeItem('userType');
-            localStorage.removeItem('currentUser');
-            if (typeof showLogin === 'function') showLogin();
+    // 🔥 Crear modal personalizado
+    const modal = document.createElement('div');
+    modal.id = 'modalCuentaInactiva';
+    modal.style.cssText = `
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(0, 0, 0, 0.85);
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        z-index: 999999;
+        animation: fadeIn 0.3s ease;
+        font-family: 'Montserrat', sans-serif;
+    `;
+    
+    modal.innerHTML = `
+        <div style="
+            background: white;
+            border-radius: 16px;
+            padding: 40px 35px;
+            max-width: 420px;
+            width: 90%;
+            text-align: center;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+            animation: scaleIn 0.3s ease;
+        ">
+            <div style="
+                width: 80px;
+                height: 80px;
+                margin: 0 auto 20px;
+                background: linear-gradient(135deg, #E63946, #C1121F);
+                border-radius: 50%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 42px;
+                box-shadow: 0 8px 20px rgba(230, 57, 70, 0.4);
+            ">
+                🔒
+            </div>
+            
+            <h2 style="
+                margin: 0 0 15px;
+                color: #E63946;
+                font-size: 22px;
+                font-weight: 700;
+            ">
+                Acceso Denegado
+            </h2>
+            
+            <p style="
+                margin: 0 0 10px;
+                color: #333;
+                font-size: 15px;
+                font-weight: 600;
+                line-height: 1.5;
+            ">
+                Tu cuenta ha sido <strong style="color: #E63946;">desactivada</strong> por el administrador.
+            </p>
+            
+            <p style="
+                margin: 0 0 25px;
+                color: #666;
+                font-size: 13px;
+                line-height: 1.5;
+            ">
+                Si crees que es un error, contacta a la secretaría de la academia.
+            </p>
+            
+            <div style="
+                background: #fff5f5;
+                border: 1px solid #ffcccc;
+                border-radius: 8px;
+                padding: 12px 15px;
+                margin-bottom: 25px;
+                font-size: 12px;
+                color: #666;
+            ">
+                ⏱️ Serás redirigido al inicio de sesión en <strong id="contadorInactivo">5</strong> segundo(s)...
+            </div>
+            
+            <button id="btnIrAlLogin" style="
+                width: 100%;
+                padding: 12px;
+                background: linear-gradient(135deg, #E63946, #C1121F);
+                color: white;
+                border: none;
+                border-radius: 8px;
+                font-size: 14px;
+                font-weight: 600;
+                cursor: pointer;
+                font-family: 'Montserrat', sans-serif;
+                transition: all 0.3s ease;
+            ">
+                Ir al inicio de sesión
+            </button>
+        </div>
+    `;
+    
+    // Agregar estilos de animación
+    const style = document.createElement('style');
+    style.textContent = `
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
         }
-    } catch(e) {
-        console.error('Error cerrando sesión:', e);
+        @keyframes scaleIn {
+            from { transform: scale(0.8); opacity: 0; }
+            to { transform: scale(1); opacity: 1; }
+        }
+    `;
+    document.head.appendChild(style);
+    
+    document.body.appendChild(modal);
+    
+    // 🔥 Contador regresivo
+    let segundos = 5;
+    const contadorElem = document.getElementById('contadorInactivo');
+    const intervalo = setInterval(() => {
+        segundos--;
+        if (contadorElem) contadorElem.textContent = segundos;
+        if (segundos <= 0) {
+            clearInterval(intervalo);
+            cerrarSesionYLimpiar();
+        }
+    }, 1000);
+    
+    // 🔥 Botón "Ir al inicio de sesión"
+    const btnIr = document.getElementById('btnIrAlLogin');
+    if (btnIr) {
+        btnIr.addEventListener('click', () => {
+            clearInterval(intervalo);
+            cerrarSesionYLimpiar();
+        });
+    }
+    
+    // 🔥 Función para cerrar sesión y limpiar
+    function cerrarSesionYLimpiar() {
+        const modalActual = document.getElementById('modalCuentaInactiva');
+        if (modalActual) modalActual.remove();
+        
+        try {
+            if (typeof cerrarSesion === 'function') {
+                cerrarSesion();
+            } else {
+                localStorage.removeItem('isLoggedIn');
+                localStorage.removeItem('userType');
+                localStorage.removeItem('currentUser');
+                if (typeof showLogin === 'function') showLogin();
+            }
+        } catch(e) {
+            console.error('Error cerrando sesión:', e);
+        }
     }
 }
+window.mostrarMensajeInactivoYCerrarSesion = mostrarMensajeInactivoYCerrarSesion;
 
 window.iniciarListenerUsuario = iniciarListenerUsuario;
 window.detenerListenerUsuario = detenerListenerUsuario;
