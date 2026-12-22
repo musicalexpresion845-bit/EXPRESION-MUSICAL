@@ -11302,31 +11302,22 @@ async function editarInscripcion(id) {
 }
 
 // =====================================================
-// 🔥 ELIMINAR INSCRIPCIÓN
+// 🔥 ELIMINAR INSCRIPCIÓN (BORRA TODO DEL ESTUDIANTE)
 // =====================================================
 
 async function eliminarInscripcion(id) {
     console.log('🗑️ ELIMINANDO INSCRIPCIÓN ID:', id);
     
     if (!id) {
-        if (typeof showToast === 'function') {
-            showToast('❌ ID inválido', 'error');
-        }
-        return;
-    }
-    
-    if (!confirm('⚠️ ¿Está seguro que desea eliminar esta inscripción? Esta acción no se puede deshacer.')) {
+        if (typeof showToast === 'function') showToast('❌ ID inválido', 'error');
         return;
     }
     
     const idStr = String(id).trim();
-    console.log('🔍 Buscando inscripción con ID:', idStr);
-    
     let datosLocales = [];
     try {
         const stored = localStorage.getItem('inscriptions');
         datosLocales = stored ? JSON.parse(stored) : [];
-        console.log(`📦 Datos en localStorage: ${datosLocales.length} registros`);
     } catch (e) {
         console.error('❌ Error al leer localStorage:', e);
         datosLocales = [];
@@ -11334,87 +11325,137 @@ async function eliminarInscripcion(id) {
     
     const inscripcion = datosLocales.find(ins => String(ins.id).trim() === idStr);
     if (!inscripcion) {
-        console.error('❌ No se encontró la inscripción en localStorage');
-        if (typeof showToast === 'function') {
-            showToast('❌ No se encontró la inscripción', 'error');
-        }
+        if (typeof showToast === 'function') showToast('❌ No se encontró la inscripción', 'error');
         return;
     }
     
     const nombreEstudiante = inscripcion.estudiante?.nombre || 'desconocido';
     const firestoreId = String(inscripcion.id).trim();
     
-    console.log(`🔍 Eliminando a: ${nombreEstudiante} (ID Firebase: ${firestoreId})`);
-    
+    // 🔥 Verificar si el nombre es único y contar recibos
+    let nombreEsUnico = true;
+    let cantidadRecibos = 0;
     try {
         if (window.db) {
-            console.log('☁️ Intentando eliminar de Firestore...');
+            const pagosDoc = await window.db.collection('pagos').doc('global').get();
+            if (pagosDoc.exists) {
+                const estudiantes = pagosDoc.data().estudiantes || [];
+                const mismoNombre = estudiantes.filter(e => 
+                    String(e.nombre || '').trim().toLowerCase() === String(nombreEstudiante).trim().toLowerCase()
+                );
+                nombreEsUnico = mismoNombre.length <= 1;
+            }
+            
+            const snap = await window.db.collection('recibos')
+                .where('estudiante', '==', nombreEstudiante).get();
+            cantidadRecibos = snap.size;
+        }
+    } catch(e) { console.warn('Error verificando:', e); }
+    
+    // 🔥 Preguntar al usuario
+    let mensajeConfirm = `⚠️ ¿Está seguro que desea eliminar a "${nombreEstudiante}"?\n\nSe borrarán: inscripción, pagos, notas, asistencias y tareas.`;
+    if (cantidadRecibos > 0) {
+        if (nombreEsUnico) {
+            mensajeConfirm += `\n\n⚠️ Este estudiante tiene ${cantidadRecibos} recibo(s).\n¿También desea borrarlos?`;
+        } else {
+            mensajeConfirm += `\n\n⚠️ Hay estudiantes con el mismo nombre. Los ${cantidadRecibos} recibo(s) NO se borrarán automáticamente.`;
+        }
+    }
+    mensajeConfirm += `\n\nEsta acción no se puede deshacer.`;
+    
+    if (!confirm(mensajeConfirm)) return;
+    
+    // 🔥 Preguntar si borrar recibos (solo si es único y tiene recibos)
+    let borrarRecibos = false;
+    if (cantidadRecibos > 0 && nombreEsUnico) {
+        borrarRecibos = confirm(`⚠️ ¿Borrar también los ${cantidadRecibos} recibo(s) de "${nombreEstudiante}"?\n\nAceptar = Sí, borrar recibos\nCancelar = No, conservar recibos`);
+    }
+    
+    console.log(`🔍 Eliminando a: ${nombreEstudiante} (ID: ${firestoreId}) - Borrar recibos: ${borrarRecibos}`);
+    
+    try {
+        // 1. Borrar inscripción de Firestore
+        if (window.db) {
             const docRef = window.db.collection('inscripciones').doc(firestoreId);
             const doc = await docRef.get();
-            if (doc.exists) {
-                await docRef.delete();
-                console.log('✅ Eliminado de Firestore');
-            } else {
-                console.warn('⚠️ El documento no existía en Firebase');
-            }
+            if (doc.exists) await docRef.delete();
         }
         
+        // 2. Borrar de localStorage
         const nuevasInscripciones = datosLocales.filter(ins => String(ins.id).trim() !== firestoreId);
         localStorage.setItem('inscriptions', JSON.stringify(nuevasInscripciones));
         inscriptions = nuevasInscripciones;
         window.inscriptions = nuevasInscripciones;
         
-        console.log(`✅ Eliminado de localStorage. Total: ${nuevasInscripciones.length}`);
-        
-        // Eliminar pagos asociados
+        // 3. Pagos (localStorage + Firestore pagos/global)
         try {
             let pagosData = JSON.parse(localStorage.getItem('datosPagos') || '{"pagos":[]}');
             pagosData.pagos = (pagosData.pagos || []).filter(p => String(p.idEstudiante).trim() !== firestoreId);
             localStorage.setItem('datosPagos', JSON.stringify(pagosData));
             if (window.db) {
-                await window.db.collection('pagos').doc('global').set(pagosData);
+                const pagosRef = window.db.collection('pagos').doc('global');
+                const pagosDoc = await pagosRef.get();
+                if (pagosDoc.exists) {
+                    const dataActual = pagosDoc.data();
+                    const estudiantesActuales = dataActual.estudiantes || [];
+                    const estudiantesFiltrados = estudiantesActuales.filter(e => 
+                        String(e.id).trim() !== firestoreId
+                    );
+                    await pagosRef.set({
+                        ...dataActual,
+                        pagos: pagosData.pagos,
+                        estudiantes: estudiantesFiltrados
+                    });
+                }
             }
-            console.log('✅ Pagos asociados eliminados');
-        } catch(e) {
-            console.warn('⚠️ Error al eliminar pagos:', e);
-        }
+        } catch(e) { console.warn('⚠️ Error pagos:', e); }
         
-        // Eliminar asistencia asociada
+        // 4. Asistencia
         try {
             let historial = JSON.parse(localStorage.getItem('historialAsistencia') || '[]');
             historial = historial.filter(r => String(r.studentId).trim() !== firestoreId);
             localStorage.setItem('historialAsistencia', JSON.stringify(historial));
             if (window.db) {
                 const snapshot = await window.db.collection('asistencia')
-                    .where('studentId', '==', firestoreId)
-                    .get();
-                for (const doc of snapshot.docs) {
-                    await doc.ref.delete();
-                }
+                    .where('studentId', '==', firestoreId).get();
+                for (const doc of snapshot.docs) await doc.ref.delete();
             }
-            console.log('✅ Asistencia asociada eliminada');
-        } catch(e) {
-            console.warn('⚠️ Error al eliminar asistencia:', e);
-        }
+        } catch(e) { console.warn('⚠️ Error asistencia:', e); }
         
-        // Eliminar tareas asociadas
+        // 5. Tareas
         try {
             let tareas = JSON.parse(localStorage.getItem('tareasSubidas') || '[]');
             tareas = tareas.filter(t => String(t.estudianteId).trim() !== firestoreId);
             localStorage.setItem('tareasSubidas', JSON.stringify(tareas));
             if (window.db) {
                 const snapshot = await window.db.collection('tareas')
-                    .where('estudianteId', '==', firestoreId)
-                    .get();
-                for (const doc of snapshot.docs) {
-                    await doc.ref.delete();
-                }
+                    .where('estudianteId', '==', firestoreId).get();
+                for (const doc of snapshot.docs) await doc.ref.delete();
             }
-            console.log('✅ Tareas asociadas eliminadas');
-        } catch(e) {
-            console.warn('⚠️ Error al eliminar tareas:', e);
+        } catch(e) { console.warn('⚠️ Error tareas:', e); }
+        
+        // 6. Notas semanales
+        try {
+            if (window.db) {
+                const snapshot = await window.db.collection('notas_semanales')
+                    .where('estudianteId', '==', firestoreId).get();
+                for (const doc of snapshot.docs) await doc.ref.delete();
+            }
+        } catch(e) { console.warn('⚠️ Error notas:', e); }
+        
+        // 7. Recibos (solo si el usuario dijo que sí)
+        if (borrarRecibos) {
+            try {
+                if (window.db) {
+                    const snapshot = await window.db.collection('recibos')
+                        .where('estudiante', '==', nombreEstudiante).get();
+                    for (const doc of snapshot.docs) await doc.ref.delete();
+                    console.log(`✅ Recibos eliminados (${snapshot.size} docs)`);
+                }
+            } catch(e) { console.warn('⚠️ Error recibos:', e); }
         }
         
+        // 8. Refrescar UI
         if (typeof renderTable === 'function') renderTable();
         if (typeof sincronizarPagosConInscripciones === 'function') sincronizarPagosConInscripciones();
         if (typeof actualizarListaEncargados === 'function') actualizarListaEncargados();
@@ -11422,23 +11463,18 @@ async function eliminarInscripcion(id) {
             asistenciaApp.cargarEstudiantesAutomaticamente();
         }
         
-        const mensajeExito = `✅ ${nombreEstudiante} eliminado correctamente`;
-        if (typeof showToast === 'function') {
-            showToast(mensajeExito, 'success');
-        } else {
-            alert(mensajeExito);
-        }
-        console.log('🎉 Eliminación completada exitosamente');
+        const mensajeExito = borrarRecibos 
+            ? `✅ ${nombreEstudiante} eliminado (incluyendo ${cantidadRecibos} recibo(s))`
+            : `✅ ${nombreEstudiante} eliminado` + (cantidadRecibos > 0 ? ` (${cantidadRecibos} recibo(s) conservados)` : '');
+        if (typeof showToast === 'function') showToast(mensajeExito, 'success');
+        else alert(mensajeExito);
+        
     } catch (error) {
-        console.error('❌ Error crítico al eliminar:', error);
-        if (typeof showToast === 'function') {
-            showToast('❌ Error al eliminar: ' + error.message, 'error');
-        } else {
-            alert('❌ Error al eliminar: ' + error.message);
-        }
+        console.error('❌ Error crítico:', error);
+        if (typeof showToast === 'function') showToast('❌ Error: ' + error.message, 'error');
+        else alert('❌ Error: ' + error.message);
     }
 }
-
 // =====================================================
 // 🔥 RENDERIZAR TABLA - INDICADOR DE FOTO
 // =====================================================
@@ -26817,4 +26853,4 @@ console.log('✅ BLOQUE 9 FINAL cargado: Subir Notas con FIREBASE + EDICIÓN + C
 </script>
 
 </body>
-</html>   
+</html>    
