@@ -9034,13 +9034,18 @@ async function hideLogin() {
         }
     }
     
-    if (userType === 'secretaria') {
+   if (userType === 'secretaria') {
         setTimeout(function() {
             if (typeof iniciarPeerPC === 'function') {
                 iniciarPeerPC();
                 console.log('✅ Panel de tablet iniciado desde login');
             }
         }, 300);
+    }
+    
+    // 🔥 NUEVO: Iniciar listener de usuario
+    if (typeof iniciarListenerUsuario === 'function') {
+        setTimeout(iniciarListenerUsuario, 500);
     }
 }
 
@@ -9197,6 +9202,10 @@ async function handleLoginSubmit(e) {
 }
 
 function cerrarSesion() {
+    // 🔥 NUEVO: Detener listener de usuario
+    if (typeof detenerListenerUsuario === 'function') {
+        detenerListenerUsuario();
+    }
     localStorage.removeItem('isLoggedIn');
     localStorage.removeItem('userType');
     localStorage.removeItem('currentUser');
@@ -10877,7 +10886,84 @@ function eliminarFotoUsuario() {
     document.getElementById('btnEliminarFotoUsuario').style.display = 'none';
     document.getElementById('usuarioFotoInput').value = '';
 }
+// =====================================================
+// 🔥 LISTENER DE USUARIO (onSnapshot)
+// Detecta si el usuario es inactivado o eliminado
+// =====================================================
 
+let _unsubscribeUsuario = null;
+
+function iniciarListenerUsuario() {
+    if (_unsubscribeUsuario) {
+        try { _unsubscribeUsuario(); } catch(e) {}
+        _unsubscribeUsuario = null;
+    }
+    
+    if (localStorage.getItem('isLoggedIn') !== 'true') return;
+    if (!window.db) return;
+    
+    const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+    const username = currentUser.username;
+    if (!username) return;
+    
+    console.log('🔔 Iniciando listener para:', username);
+    
+    let primeraLectura = true;
+    
+    _unsubscribeUsuario = window.db.collection('usuarios').doc(username)
+        .onSnapshot((doc) => {
+            if (primeraLectura) {
+                primeraLectura = false;
+                console.log('🔔 Listener conectado para:', username);
+                return;
+            }
+            
+            if (!doc.exists) {
+                console.warn('🚫 Usuario eliminado. Cerrando sesión...');
+                detenerListenerUsuario();
+                mostrarMensajeInactivoYCerrarSesion();
+                return;
+            }
+            
+            const data = doc.data();
+            if (data.estado !== 'activo') {
+                console.warn('🚫 Usuario inactivado. Cerrando sesión...');
+                detenerListenerUsuario();
+                mostrarMensajeInactivoYCerrarSesion();
+            }
+        }, (error) => {
+            console.error('Error en listener:', error);
+        });
+}
+
+function detenerListenerUsuario() {
+    if (_unsubscribeUsuario) {
+        try { _unsubscribeUsuario(); } catch(e) {}
+        _unsubscribeUsuario = null;
+        console.log('🔇 Listener de usuario detenido');
+    }
+}
+
+function mostrarMensajeInactivoYCerrarSesion() {
+    alert('🚫 Tu cuenta ha sido INACTIVADA o ELIMINADA por el administrador.\n\nSerás redirigido al login.');
+    try {
+        if (typeof cerrarSesion === 'function') {
+            cerrarSesion();
+        } else {
+            localStorage.removeItem('isLoggedIn');
+            localStorage.removeItem('userType');
+            localStorage.removeItem('currentUser');
+            if (typeof showLogin === 'function') showLogin();
+        }
+    } catch(e) {
+        console.error('Error cerrando sesión:', e);
+    }
+}
+
+window.iniciarListenerUsuario = iniciarListenerUsuario;
+window.detenerListenerUsuario = detenerListenerUsuario;
+window.mostrarMensajeInactivoYCerrarSesion = mostrarMensajeInactivoYCerrarSesion;
+  
 console.log("✅ Bloque 1 cargado: Sistema de usuarios y login (optimizado para Firebase)");
 </script>
 
