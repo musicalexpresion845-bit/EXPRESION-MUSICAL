@@ -10891,18 +10891,20 @@ function eliminarFotoUsuario() {
     document.getElementById('usuarioFotoInput').value = '';
 }
 // =====================================================
-// 🔥 LISTENER DE USUARIO (onSnapshot)
-// Detecta si el usuario es inactivado o eliminado
+// 🔥 VERIFICACIÓN PERIÓDICA DE USUARIO (cada 24 horas)
+// Reemplaza al onSnapshot que consumía demasiado
 // =====================================================
 
-let _unsubscribeUsuario = null;
+let _intervaloVerificacionUsuario = null;
 
 function iniciarListenerUsuario() {
-    if (_unsubscribeUsuario) {
-        try { _unsubscribeUsuario(); } catch(e) {}
-        _unsubscribeUsuario = null;
+    // Limpiar intervalo anterior si existe
+    if (_intervaloVerificacionUsuario) {
+        clearInterval(_intervaloVerificacionUsuario);
+        _intervaloVerificacionUsuario = null;
     }
     
+    // Solo si hay sesión activa y Firebase disponible
     if (localStorage.getItem('isLoggedIn') !== 'true') return;
     if (!window.db) return;
     
@@ -10910,21 +10912,25 @@ function iniciarListenerUsuario() {
     const username = currentUser.username;
     if (!username) return;
     
-    console.log('🔔 Iniciando listener para:', username);
+    console.log('🔔 Verificación periódica iniciada para:', username, '(cada 24 horas)');
     
-    let primeraLectura = true;
-    
-    _unsubscribeUsuario = window.db.collection('usuarios').doc(username)
-        .onSnapshot((doc) => {
-            if (primeraLectura) {
-                primeraLectura = false;
-                console.log('🔔 Listener conectado para:', username);
+    // Verificar cada 24 horas
+    _intervaloVerificacionUsuario = setInterval(async () => {
+        try {
+            // Verificar si sigue logueado
+            if (localStorage.getItem('isLoggedIn') !== 'true') {
+                clearInterval(_intervaloVerificacionUsuario);
+                _intervaloVerificacionUsuario = null;
                 return;
             }
             
+            // Verificar en Firestore si el usuario sigue activo
+            const doc = await window.db.collection('usuarios').doc(username).get();
+            
             if (!doc.exists) {
                 console.warn('🚫 Usuario eliminado. Cerrando sesión...');
-                detenerListenerUsuario();
+                clearInterval(_intervaloVerificacionUsuario);
+                _intervaloVerificacionUsuario = null;
                 mostrarMensajeInactivoYCerrarSesion();
                 return;
             }
@@ -10932,19 +10938,22 @@ function iniciarListenerUsuario() {
             const data = doc.data();
             if (data.estado !== 'activo') {
                 console.warn('🚫 Usuario inactivado. Cerrando sesión...');
-                detenerListenerUsuario();
+                clearInterval(_intervaloVerificacionUsuario);
+                _intervaloVerificacionUsuario = null;
                 mostrarMensajeInactivoYCerrarSesion();
             }
-        }, (error) => {
-            console.error('Error en listener:', error);
-        });
+        } catch(e) {
+            console.warn('⚠️ Error en verificación periódica:', e);
+            // No cerrar sesión por error de red
+        }
+    }, 24 * 60 * 60 * 1000); // 24 horas en milisegundos
 }
 
 function detenerListenerUsuario() {
-    if (_unsubscribeUsuario) {
-        try { _unsubscribeUsuario(); } catch(e) {}
-        _unsubscribeUsuario = null;
-        console.log('🔇 Listener de usuario detenido');
+    if (_intervaloVerificacionUsuario) {
+        clearInterval(_intervaloVerificacionUsuario);
+        _intervaloVerificacionUsuario = null;
+        console.log('🔇 Verificación periódica detenida');
     }
 }
 
@@ -11107,7 +11116,6 @@ function mostrarMensajeInactivoYCerrarSesion() {
         }
     }
 }
-window.mostrarMensajeInactivoYCerrarSesion = mostrarMensajeInactivoYCerrarSesion;
 
 window.iniciarListenerUsuario = iniciarListenerUsuario;
 window.detenerListenerUsuario = detenerListenerUsuario;
@@ -15668,60 +15676,254 @@ function renderEstudiantesDocente(inscriptions, container, instrumentosDocente) 
 }
 
 // =====================================================
-// 4. VER PROGRESO ESTUDIANTE
+// =====================================================
+// 4. VER PROGRESO ESTUDIANTE (LEE DE FIREBASE)
 // =====================================================
 
-function verProgresoEstudiante(estudianteId) {
+async function verProgresoEstudiante(estudianteId) {
     console.log('📊 Ver progreso:', estudianteId);
-    const inscriptions = JSON.parse(localStorage.getItem('inscriptions') || '[]');
-    const estudiante = inscriptions.find(ins => String(ins.id) === String(estudianteId));
-    if (!estudiante) {
-        alert('❌ Estudiante no encontrado');
-        return;
+    
+    // 🔥 Leer de Firebase directamente
+    let estudiante = null;
+    let tareasEstudiante = [];
+    
+    if (window.db) {
+        try {
+            console.log('☁️ Cargando datos desde Firebase...');
+            
+            // 1. Buscar estudiante en Firestore
+            const docEst = await window.db.collection('inscripciones').doc(String(estudianteId)).get();
+            if (docEst.exists) {
+                estudiante = { id: docEst.id, ...docEst.data() };
+                console.log('✅ Estudiante encontrado en Firebase:', estudiante.estudiante?.nombre);
+            }
+            
+            // 2. Buscar tareas del estudiante
+            const snapshotTareas = await window.db.collection('tareas')
+                .where('estudianteId', '==', String(estudianteId))
+                .get();
+            snapshotTareas.forEach(doc => {
+                tareasEstudiante.push({ id: doc.id, ...doc.data() });
+            });
+            console.log(`✅ ${tareasEstudiante.length} tareas encontradas`);
+            
+        } catch(e) {
+            console.error('❌ Error cargando desde Firebase:', e);
+        }
     }
-    const tareas = JSON.parse(localStorage.getItem('tareasSubidas') || '[]');
-    const tareasEstudiante = tareas.filter(t => String(t.estudianteId) === String(estudianteId));
+    
+    // Fallback: si Firebase falla, usar localStorage
+    if (!estudiante) {
+        console.log('⚠️ Usando localStorage como fallback...');
+        const inscriptions = JSON.parse(localStorage.getItem('inscriptions') || '[]');
+        estudiante = inscriptions.find(ins => String(ins.id) === String(estudianteId));
+        
+        if (!estudiante) {
+            alert('❌ Estudiante no encontrado');
+            return;
+        }
+        
+        const tareas = JSON.parse(localStorage.getItem('tareasSubidas') || '[]');
+        tareasEstudiante = tareas.filter(t => String(t.estudianteId) === String(estudianteId));
+    }
+    
+    // 🔥 Resto del código igual...
     const calificadas = tareasEstudiante.filter(t => t.calificada === true);
     const pendientes = tareasEstudiante.filter(t => t.calificada !== true);
+    
     let promedio = 'Sin calif.';
     if (calificadas.length > 0) {
         const total = calificadas.reduce((sum, t) => sum + (t.nota || 0), 0);
         promedio = (total / calificadas.length).toFixed(1);
     }
+
+    // 🔥 Foto del estudiante
+    const fotoEstudiante = estudiante.foto || '';
+    const nombreEstudiante = estudiante.estudiante?.nombre || 'Estudiante';
+    const inicialNombre = nombreEstudiante.charAt(0).toUpperCase();
+
+    // 🔥 Semana actual y mes actual
+    const semanaActual = calcularSemanaActualEstudiante(estudiante);
+    const mesActual = calcularMesDelCurso(semanaActual);
+    const semanasDelMes = obtenerSemanasDelMes(mesActual);
+    
+    // 🔥 Temario de la semana actual
+    const instrumento = estudiante.musical?.instrumentoPrincipal || '';
+    const nivel = estudiante.estudiante?.nivel || '';
+    
+    // 🔥 Leer temarios de Firebase
+    let temario = null;
+    if (window.db) {
+        try {
+            const snapshotTemarios = await window.db.collection('temarios').get();
+            const temarios = [];
+            snapshotTemarios.forEach(doc => temarios.push({ id: doc.id, ...doc.data() }));
+            
+            temario = temarios.find(t => 
+                normalizarInstrumento(t.instrumento) === normalizarInstrumento(instrumento) &&
+                normalizarTexto(t.nivel) === normalizarTexto(nivel)
+            );
+        } catch(e) {
+            console.warn('⚠️ Error cargando temarios:', e);
+        }
+    }
+    
+    let temaActual = null;
+    if (temario && temario.semanas) {
+        temaActual = temario.semanas.find(s => s.numero === semanaActual);
+    }
+
+    // 🔥 Progreso
+    const totalSemanas = 44;
+    const porcentajeProgreso = Math.round((semanaActual / totalSemanas) * 100);
+
+    // 🔥 Gráfico de notas (barras)
+    const notasPorSemana = tareasEstudiante
+        .filter(t => t.calificada)
+        .sort((a,b) => a.semana - b.semana);
+    
+    let graficoHTML = '';
+    if (notasPorSemana.length > 0) {
+        const maxNota = Math.max(...notasPorSemana.map(t => t.nota || 0), 10);
+        graficoHTML = notasPorSemana.map(t => {
+            const altura = ((t.nota || 0) / maxNota) * 100;
+            return `
+                <div style="display:flex;flex-direction:column;align-items:center;flex:1;min-width:30px;">
+                    <div style="font-size:0.7rem;color:#666;margin-bottom:2px;">${t.nota}</div>
+                    <div style="width:100%;max-width:40px;background:linear-gradient(180deg, #E63946, #C1121F);height:${altura}px;border-radius:4px 4px 0 0;transition:height 0.3s;"></div>
+                    <div style="font-size:0.65rem;color:#666;margin-top:2px;">S${t.semana}</div>
+                </div>
+            `;
+        }).join('');
+    }
+
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);display:flex;justify-content:center;align-items:center;z-index:10000;';
+    
     const modalContent = document.createElement('div');
-    modalContent.style.cssText = 'background:white;border-radius:12px;padding:25px;max-width:600px;width:90%;max-height:90vh;overflow-y:auto;position:relative;';
+    modalContent.style.cssText = 'background:white;border-radius:12px;padding:25px;max-width:700px;width:95%;max-height:90vh;overflow-y:auto;position:relative;';
+    
     let html = `
-        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #eee;padding-bottom:15px;">
-            <h4 style="margin:0;color:#E63946;">📊 Progreso de ${estudiante.estudiante.nombre}</h4>
-            <button onclick="this.closest('div[style]').parentElement.remove()" style="background:none;border:none;font-size:28px;cursor:pointer;color:#999;padding:0 5px;">&times;</button>
-        </div>
-        <div style="padding:20px 0;">
-            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin-bottom:20px;">
-                <div style="background:#f8f9fa;padding:15px;border-radius:8px;text-align:center;">
-                    <div style="font-size:24px;font-weight:bold;color:#E63946;">${promedio}</div>
-                    <div style="font-size:12px;color:#666;">Promedio</div>
+        <!-- Encabezado con foto -->
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #eee;padding-bottom:15px;margin-bottom:15px;">
+            <div style="display:flex;align-items:center;gap:15px;">
+                <div style="width:70px;height:70px;border-radius:50%;overflow:hidden;border:3px solid #E63946;flex-shrink:0;box-shadow:0 4px 10px rgba(230,57,70,0.3);">
+                    ${fotoEstudiante 
+                        ? `<img src="${fotoEstudiante}" style="width:100%;height:100%;object-fit:cover;" alt="${nombreEstudiante}">`
+                        : `<div style="width:100%;height:100%;background:linear-gradient(135deg, #E63946, #C1121F);color:white;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:bold;">${inicialNombre}</div>`
+                    }
                 </div>
-                <div style="background:#f8f9fa;padding:15px;border-radius:8px;text-align:center;">
-                    <div style="font-size:24px;font-weight:bold;color:#4CAF50;">${calificadas.length}</div>
-                    <div style="font-size:12px;color:#666;">Calificadas</div>
-                </div>
-                <div style="background:#f8f9fa;padding:15px;border-radius:8px;text-align:center;">
-                    <div style="font-size:24px;font-weight:bold;color:#FF9800;">${pendientes.length}</div>
-                    <div style="font-size:12px;color:#666;">Pendientes</div>
+                <div>
+                    <h4 style="margin:0;color:#E63946;font-size:1.1rem;">📊 Progreso de ${nombreEstudiante}</h4>
+                    <div style="font-size:0.85rem;color:#666;margin-top:5px;">
+                        🎸 <strong>${instrumento || 'N/A'}</strong>
+                        ${estudiante.musical?.instrumentoSecundario && estudiante.musical.instrumentoSecundario !== 'Ninguno' ? `· 🎸 ${estudiante.musical.instrumentoSecundario}` : ''}
+                        · 📊 ${nivel || 'N/A'}
+                    </div>
                 </div>
             </div>
-            <table style="width:100%;border-collapse:collapse;border:1px solid #eee;">
-                <thead>
-                    <tr style="background:#E63946;color:white;">
-                        <th style="padding:10px;text-align:left;">Semana</th>
-                        <th style="padding:10px;text-align:left;">Tema</th>
-                        <th style="padding:10px;text-align:center;">Nota</th>
-                        <th style="padding:10px;text-align:center;">Estado</th>
-                    </tr>
-                </thead>
-                <tbody>`;
+            <button onclick="this.closest('div[style]').parentElement.remove()" style="background:none;border:none;font-size:28px;cursor:pointer;color:#999;padding:0 5px;">&times;</button>
+        </div>
+        
+        <!-- Info de progreso -->
+        <div style="background:linear-gradient(135deg, #E63946, #C1121F);color:white;padding:15px;border-radius:10px;margin-bottom:15px;">
+            <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                <div>
+                    <div style="font-size:0.8rem;opacity:0.9;">📅 Semana actual</div>
+                    <div style="font-size:1.1rem;font-weight:bold;">${semanaActual} de 44</div>
+                </div>
+                <div>
+                    <div style="font-size:0.8rem;opacity:0.9;">📆 Mes actual</div>
+                    <div style="font-size:1.1rem;font-weight:bold;">${mesActual} de 11</div>
+                </div>
+                <div>
+                    <div style="font-size:0.8rem;opacity:0.9;">📊 Progreso</div>
+                    <div style="font-size:1.1rem;font-weight:bold;">${porcentajeProgreso}%</div>
+                </div>
+            </div>
+            <div style="margin-top:12px;">
+                <div style="background:rgba(255,255,255,0.3);border-radius:10px;height:8px;overflow:hidden;">
+                    <div style="background:white;height:100%;width:${porcentajeProgreso}%;border-radius:10px;transition:width 0.5s;"></div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Temario de la semana actual -->
+        <div style="background:#f8f9fa;padding:15px;border-radius:10px;margin-bottom:15px;border-left:4px solid #E63946;">
+            <h5 style="margin:0 0 10px;color:#E63946;font-size:1rem;">📖 Temario de la Semana ${semanaActual}</h5>
+            ${temaActual ? `
+                <div style="margin-bottom:8px;">
+                    <strong style="color:#333;">Tema:</strong> ${temaActual.tema}
+                </div>
+                ${temaActual.descripcion ? `<div style="margin-bottom:8px;color:#555;font-size:0.9rem;"><strong>Descripción:</strong> ${temaActual.descripcion}</div>` : ''}
+                ${temaActual.material ? `<div style="margin-bottom:8px;color:#555;font-size:0.9rem;"><strong>Material:</strong> ${temaActual.material}</div>` : ''}
+                <div style="color:#666;font-size:0.85rem;">
+                    <i class="fas fa-star" style="color:#FFD700;"></i> Ponderación: ${temaActual.ponderacion || 2.5} pts
+                </div>
+            ` : `
+                <div style="color:#888;font-style:italic;">No hay temario definido para esta semana</div>
+            `}
+        </div>
+        
+        <!-- Semanas del mes -->
+        <div style="background:#f8f9fa;padding:15px;border-radius:10px;margin-bottom:15px;border-left:4px solid #2196F3;">
+            <h5 style="margin:0 0 10px;color:#2196F3;font-size:1rem;">📅 Semanas del Mes ${mesActual}</h5>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;">
+                ${semanasDelMes.map(sem => {
+                    const temaSem = temario?.semanas?.find(s => s.numero === sem);
+                    const esActual = sem === semanaActual;
+                    const yaPaso = sem < semanaActual;
+                    
+                    let bgColor = esActual ? '#E63946' : (yaPaso ? '#4CAF50' : '#ddd');
+                    let textColor = (esActual || yaPaso) ? 'white' : '#666';
+                    let icono = esActual ? '🔵' : (yaPaso ? '✅' : '⏳');
+                    
+                    return `
+                        <div style="background:${bgColor};color:${textColor};padding:8px;border-radius:6px;font-size:0.8rem;">
+                            <div style="font-weight:bold;margin-bottom:3px;">${icono} Semana ${sem}</div>
+                            <div style="font-size:0.7rem;opacity:0.9;">${temaSem ? temaSem.tema : 'Sin tema'}</div>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        </div>
+        
+        <!-- Promedio, Calificadas, Pendientes -->
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin-bottom:20px;">
+            <div style="background:#f8f9fa;padding:15px;border-radius:8px;text-align:center;">
+                <div style="font-size:24px;font-weight:bold;color:#E63946;">${promedio}</div>
+                <div style="font-size:12px;color:#666;">Promedio</div>
+            </div>
+            <div style="background:#f8f9fa;padding:15px;border-radius:8px;text-align:center;">
+                <div style="font-size:24px;font-weight:bold;color:#4CAF50;">${calificadas.length}</div>
+                <div style="font-size:12px;color:#666;">Calificadas</div>
+            </div>
+            <div style="background:#f8f9fa;padding:15px;border-radius:8px;text-align:center;">
+                <div style="font-size:24px;font-weight:bold;color:#FF9800;">${pendientes.length}</div>
+                <div style="font-size:12px;color:#666;">Pendientes</div>
+            </div>
+        </div>
+        
+        <!-- Gráfico de notas -->
+        <div style="background:#f8f9fa;padding:15px;border-radius:10px;margin-bottom:15px;">
+            <h5 style="margin:0 0 10px;color:#E63946;font-size:1rem;">📈 Gráfico de Notas</h5>
+            <div style="display:flex;align-items:flex-end;gap:4px;height:150px;padding:10px;background:white;border-radius:8px;overflow-x:auto;">
+                ${graficoHTML || '<div style="width:100%;text-align:center;color:#888;padding:40px;">Sin notas calificadas</div>'}
+            </div>
+        </div>
+        
+        <!-- Tabla de tareas -->
+        <table style="width:100%;border-collapse:collapse;border:1px solid #eee;">
+            <thead>
+                <tr style="background:#E63946;color:white;">
+                    <th style="padding:10px;text-align:left;">Semana</th>
+                    <th style="padding:10px;text-align:left;">Tema</th>
+                    <th style="padding:10px;text-align:center;">Nota</th>
+                    <th style="padding:10px;text-align:center;">Estado</th>
+                </tr>
+            </thead>
+            <tbody>`;
+    
     if (tareasEstudiante.length === 0) {
         html += `<tr><td colspan="4" style="text-align:center;padding:20px;color:#888;">No hay tareas subidas</td></tr>`;
     } else {
@@ -15739,22 +15941,24 @@ function verProgresoEstudiante(estudianteId) {
             `;
         });
     }
+    
     html += `
-                </tbody>
-            </table>
-        </div>
-        <div style="display:flex;justify-content:flex-end;border-top:1px solid #eee;padding-top:15px;">
+            </tbody>
+        </table>
+        
+        <div style="display:flex;justify-content:flex-end;border-top:1px solid #eee;padding-top:15px;margin-top:15px;">
             <button onclick="this.closest('div[style]').parentElement.remove()" style="padding:8px 20px;background:#6c757d;color:white;border:none;border-radius:5px;cursor:pointer;">Cerrar</button>
         </div>
     `;
+    
     modalContent.innerHTML = html;
     overlay.appendChild(modalContent);
     document.body.appendChild(overlay);
+    
     overlay.addEventListener('click', function(e) {
-        if (e.target === this) {
-            this.remove();
-        }
+        if (e.target === this) this.remove();
     });
+    
     document.addEventListener('keydown', function cerrarEscape(e) {
         if (e.key === 'Escape') {
             if (overlay && overlay.parentNode) {
@@ -15764,7 +15968,6 @@ function verProgresoEstudiante(estudianteId) {
         }
     });
 }
-
 // =====================================================
 // 5. TAREAS SUBIDAS - CON VISTA PREVIA Y AGRUPACIÓN
 // =====================================================
