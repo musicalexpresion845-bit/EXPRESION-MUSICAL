@@ -22887,30 +22887,14 @@ async function calcularSemanaActualEstudiante(estudiante) {
     const idEst = String(estudiante.idOriginal || estudiante.id || estudiante.studentId || '');
     if (!idEst) return 1;
 
-    // 🔥 SIEMPRE leer de Firestore (no de localStorage)
     if (!window.db) {
-        console.warn('⚠️ Firebase no disponible, usando fallback');
-        try {
-            const historial = JSON.parse(localStorage.getItem('historialAsistencia') || '[]');
-            const asistencias = historial.filter(r =>
-                String(r.studentId) === idEst &&
-                (r.estado === 'presente' || r.estado === 'reposicion')
-            ).length;
-            const diasClase = estudiante.academico?.dias?.length || 1;
-            const divisor = diasClase >= 2 ? 2 : 1;
-            let semana = Math.floor(asistencias / divisor) + 1;
-            if (semana < 1) semana = 1;
-            if (semana > 44) semana = 44;
-            return semana;
-        } catch(e) {
-            return 1;
-        }
+        console.warn('Firebase no disponible');
+        return 1;
     }
 
     try {
-        console.log('☁️ Calculando semana desde Firestore para:', idEst);
         const snapshot = await window.db.collection('asistencia').get();
-        
+
         let asistencias = 0;
         snapshot.forEach(doc => {
             const data = doc.data();
@@ -22919,18 +22903,17 @@ async function calcularSemanaActualEstudiante(estudiante) {
                 asistencias++;
             }
         });
-        
+
         const diasClase = estudiante.academico?.dias?.length || 1;
         const divisor = diasClase >= 2 ? 2 : 1;
-        
+
         let semana = Math.floor(asistencias / divisor) + 1;
         if (semana < 1) semana = 1;
         if (semana > 44) semana = 44;
-        
-        console.log(`✅ Semana calculada desde Firestore: ${semana} (${asistencias} asistencias ÷ ${divisor} + 1)`);
+
         return semana;
     } catch(e) {
-        console.error('❌ Error calculando semana desde Firestore:', e);
+        console.error('Error calculando semana:', e);
         return 1;
     }
 }
