@@ -21708,14 +21708,34 @@ function cargarDatosEncargado(estudianteId, instrumento) {
 // 16. PAGOS - SIN LISTENER
 // =====================================================
 
-function iniciarPagosTiempoReal(estudianteId) {
-    console.log('💰 Cargando pagos del estudiante (desde localStorage)');
+async function iniciarPagosTiempoReal(estudianteId) {
+    console.log('💰 Cargando pagos del estudiante desde Firestore:', estudianteId);
     const container = document.getElementById('pagosEstudianteEnc');
     if (!container) return;
+
+    container.innerHTML = '<p style="text-align:center;padding:20px;color:#888;"><i class="fas fa-spinner fa-spin"></i> Cargando pagos...</p>';
+
+    if (window.db) {
+        try {
+            const doc = await window.db.collection('pagos').doc('global').get();
+            if (doc.exists) {
+                const pagosData = doc.data();
+                const pagos = pagosData.pagos || [];
+                localStorage.setItem('datosPagos', JSON.stringify(pagosData));
+                renderPagos(estudianteId, pagos, container);
+                console.log('✅ Pagos cargados desde Firestore');
+                return;
+            }
+        } catch(e) {
+            console.error('❌ Error cargando pagos desde Firestore:', e);
+        }
+    }
+
+    // Fallback: localStorage
+    console.log('📦 Usando localStorage como fallback');
     const pagosData = JSON.parse(localStorage.getItem('datosPagos') || '{"pagos":[]}');
     const pagos = pagosData.pagos || [];
     renderPagos(estudianteId, pagos, container);
-    console.log('✅ Pagos cargados desde localStorage');
 }
 
 function renderPagos(estudianteId, pagos, container) {
@@ -25840,7 +25860,7 @@ window.mostrarModalUsuario = function() {
 };
 
 // =====================================================
-// 🔥 SECCIÓN 9: LISTENERS ÚNICOS - SOLO 3 (FIREBASE EN TIEMPO REAL)
+// 🔥 SECCIÓN 9: CARGAR DATOS SIN LISTENERS (SIN onSnapshot)
 // =====================================================
 
 let listenersActivos = false;
@@ -25849,113 +25869,102 @@ function iniciarListenersUnicos() {
     if (listenersActivos) return;
     listenersActivos = true;
 
-    console.log('🔄 Iniciando listeners únicos (SOLO 3)...');
+    console.log('🔄 Cargando datos (SIN onSnapshot)...');
 
-    // LISTENER 1: INSCRIPCIONES
+    // 🔥 CARGAR INSCRIPCIONES (1 sola lectura)
     if (window.db) {
-        window.db.collection('inscripciones').onSnapshot((snapshot) => {
-            const cambios = snapshot.docChanges();
-            if (cambios.length === 0) return;
+        window.db.collection('inscripciones').get()
+            .then((snapshot) => {
+                let firestoreData = [];
+                snapshot.forEach(doc => {
+                    firestoreData.push({ id: doc.id, ...doc.data() });
+                });
 
-            console.log(`🔄 ${cambios.length} cambios en inscripciones`);
+                window.inscriptions = firestoreData;
 
-            let firestoreData = [];
-            snapshot.forEach(doc => {
-                firestoreData.push({ id: doc.id, ...doc.data() });
-            });
+                const sinFotos = firestoreData.map(item => {
+                    const copia = JSON.parse(JSON.stringify(item));
+                    if (copia.estudiante) delete copia.estudiante.foto;
+                    return copia;
+                });
+                localStorage.setItem('inscriptions', JSON.stringify(sinFotos));
 
-            window.inscriptions = firestoreData;
-
-            const sinFotos = firestoreData.map(item => {
-                const copia = JSON.parse(JSON.stringify(item));
-                if (copia.estudiante) delete copia.estudiante.foto;
-                return copia;
-            });
-            localStorage.setItem('inscriptions', JSON.stringify(sinFotos));
-
-            const dataTableVisible = document.getElementById('dataTableContainer')?.style.display === 'block';
-            const pagosVisible = document.getElementById('pagosContainer')?.style.display !== 'none';
-            const asistenciaVisible = document.getElementById('asistenciaContainer')?.style.display !== 'none';
-
-            if (dataTableVisible && typeof renderTable === 'function') {
-                renderTable();
-            }
-            if (pagosVisible && typeof sincronizarPagosConInscripciones === 'function') {
-                sincronizarPagosConInscripciones();
-            }
-            if (typeof actualizarListaEncargados === 'function') {
-                actualizarListaEncargados();
-            }
-            if (asistenciaVisible && typeof asistenciaApp !== 'undefined' && asistenciaApp.cargarEstudiantesAutomaticamente) {
-                asistenciaApp.cargarEstudiantesAutomaticamente();
-            }
-
-            window.dispatchEvent(new CustomEvent('inscripciones-actualizadas', {
-                detail: firestoreData
-            }));
-        }, (error) => {
-            console.error("❌ Error en listener de inscripciones:", error);
-        });
-    }
-
-    // LISTENER 2: PAGOS
-    if (window.db) {
-        window.db.collection('pagos').doc('global').onSnapshot((doc) => {
-            if (doc.exists) {
-                const pagosFirebase = doc.data();
-                localStorage.setItem('datosPagos', JSON.stringify(pagosFirebase));
-                window.datos = pagosFirebase;
-                console.log("🔄 Pagos actualizados");
-
-                const pagosVisible = document.getElementById('pagosContainer')?.style.display !== 'none';
-                if (pagosVisible && typeof actualizarVista === 'function') {
-                    actualizarVista();
-                } else if (pagosVisible && typeof actualizarTabla === 'function') {
-                    actualizarTabla();
+                if (typeof renderTable === 'function') renderTable();
+                if (typeof sincronizarPagosConInscripciones === 'function') sincronizarPagosConInscripciones();
+                if (typeof actualizarListaEncargados === 'function') actualizarListaEncargados();
+                if (typeof asistenciaApp !== 'undefined' && asistenciaApp.cargarEstudiantesAutomaticamente) {
+                    asistenciaApp.cargarEstudiantesAutomaticamente();
                 }
-            }
-        }, (error) => {
-            console.error("❌ Error en listener de pagos:", error);
-        });
-    }
 
-    // LISTENER 3: USUARIOS
-    if (window.db) {
-        window.db.collection('usuarios').onSnapshot((snapshot) => {
-            let usuariosFirestore = {};
-            snapshot.forEach(doc => {
-                const data = doc.data();
-                usuariosFirestore[data.username] = data;
+                window.dispatchEvent(new CustomEvent('inscripciones-actualizadas', {
+                    detail: firestoreData
+                }));
+
+                console.log(`✅ ${firestoreData.length} inscripciones cargadas`);
+            })
+            .catch((error) => {
+                console.error("❌ Error cargando inscripciones:", error);
             });
-
-            let locales = JSON.parse(localStorage.getItem('systemUsers') || '{}');
-            let unidos = { ...locales, ...usuariosFirestore };
-            localStorage.setItem('systemUsers', JSON.stringify(unidos));
-            window.systemUsers = unidos;
-
-            const gestionVisible = document.getElementById('gestionUsuariosContainer')?.style.display === 'block';
-            if (gestionVisible && typeof cargarTablaUsuarios === 'function') {
-                cargarTablaUsuarios();
-            }
-        }, (error) => {
-            console.error("❌ Error en listener de usuarios:", error);
-        });
     }
 
-    console.log('✅ Listeners únicos iniciados correctamente');
+    // 🔥 CARGAR PAGOS (1 sola lectura)
+    if (window.db) {
+        window.db.collection('pagos').doc('global').get()
+            .then((doc) => {
+                if (doc.exists) {
+                    const pagosFirebase = doc.data();
+                    localStorage.setItem('datosPagos', JSON.stringify(pagosFirebase));
+                    window.datos = pagosFirebase;
+                    console.log("✅ Pagos cargados");
+
+                    if (typeof actualizarVista === 'function') actualizarVista();
+                    else if (typeof actualizarTabla === 'function') actualizarTabla();
+                }
+            })
+            .catch((error) => {
+                console.error("❌ Error cargando pagos:", error);
+            });
+    }
+
+    // 🔥 CARGAR USUARIOS (1 sola lectura)
+    if (window.db) {
+        window.db.collection('usuarios').get()
+            .then((snapshot) => {
+                let usuariosFirestore = {};
+                snapshot.forEach(doc => {
+                    const data = doc.data();
+                    usuariosFirestore[data.username] = data;
+                });
+
+                let locales = JSON.parse(localStorage.getItem('systemUsers') || '{}');
+                let unidos = { ...locales, ...usuariosFirestore };
+                localStorage.setItem('systemUsers', JSON.stringify(unidos));
+                window.systemUsers = unidos;
+
+                if (typeof cargarTablaUsuarios === 'function') {
+                    cargarTablaUsuarios();
+                }
+
+                console.log(`✅ ${Object.keys(usuariosFirestore).length} usuarios cargados`);
+            })
+            .catch((error) => {
+                console.error("❌ Error cargando usuarios:", error);
+            });
+    }
+
+    console.log('✅ Carga de datos completada (sin onSnapshot)');
 }
 
 // =====================================================
-// 🔥 INICIAR LISTENERS ÚNICOS AUTOMÁTICAMENTE
+// 🔥 INICIAR CARGA DE DATOS AUTOMÁTICAMENTE
 // =====================================================
 
-// Esperar a que Firebase esté listo y luego iniciar los listeners
 setTimeout(function() {
     if (window.db) {
         iniciarListenersUnicos();
-        console.log('✅ Listeners únicos iniciados automáticamente');
+        console.log('✅ Carga de datos iniciada automáticamente');
     } else {
-        console.warn('⚠️ Firebase no disponible, listeners no iniciados');
+        console.warn('⚠️ Firebase no disponible, datos no cargados');
     }
 }, 1500);
 // =====================================================
