@@ -22095,31 +22095,68 @@ async function renderTemario(estudianteId, temario) {
 // 21. INFO TAREA - SIN LISTENER
 // =====================================================
 
-function iniciarInfoTareaTiempoReal(estudianteId) {
-    iniciarTemarioTiempoReal(estudianteId, encargadoInstrumentoSeleccionado);
+async function iniciarInfoTareaTiempoReal(estudianteId) {
+    console.log('📝 iniciarInfoTareaTiempoReal:', estudianteId);
+
+    await iniciarTemarioTiempoReal(estudianteId, encargadoInstrumentoSeleccionado);
 
     let estudiante = datosEstudianteCache;
     if (!estudiante || estudiante.id != estudianteId) {
         const inscriptions = JSON.parse(localStorage.getItem('inscriptions') || '[]');
         estudiante = inscriptions.find(ins => ins.id == estudianteId);
-        if (!estudiante) return;
+        if (!estudiante) {
+            console.warn('⚠️ Estudiante no encontrado');
+            return;
+        }
         datosEstudianteCache = estudiante;
     }
 
-   const semana = calcularSemanaActualEstudiante(estudiante);
+    // 🔥 AWAIT obligatorio
+    const semana = await calcularSemanaActualEstudiante(estudiante);
 
-    document.getElementById('tareaSemanaActual').textContent = `Semana ${semana}`;
+    console.log('📝 Semana actual para tarea:', semana);
 
-    const temarios = JSON.parse(localStorage.getItem('temarios') || '[]');
+    const elSemana = document.getElementById('tareaSemanaActual');
+    if (elSemana) {
+        elSemana.textContent = `Semana ${semana}`;
+    }
+
+    // 🔥 Cargar temarios desde Firebase si no están en localStorage
+    let temarios = JSON.parse(localStorage.getItem('temarios') || '[]');
+
+    if (temarios.length === 0 && window.db) {
+        try {
+            console.log('☁️ Cargando temarios desde Firebase...');
+            const snapshot = await window.db.collection('temarios').get();
+            snapshot.forEach(doc => {
+                temarios.push({ id: doc.id, ...doc.data() });
+            });
+            localStorage.setItem('temarios', JSON.stringify(temarios));
+            console.log(`✅ ${temarios.length} temarios cargados`);
+        } catch (e) {
+            console.error('❌ Error cargando temarios:', e);
+        }
+    }
+
     const instrumento = encargadoInstrumentoSeleccionado || estudiante.musical?.instrumentoPrincipal;
     const nivel = estudiante.estudiante?.nivel;
-    const temario = temarios.find(t => t.instrumento === instrumento && t.nivel === nivel);
 
+    const normalizar = (str) => String(str || '').toLowerCase().trim();
+    const temario = temarios.find(t =>
+        normalizar(t.instrumento) === normalizar(instrumento) &&
+        normalizar(t.nivel) === normalizar(nivel)
+    );
+
+    const elTema = document.getElementById('tareaTemaActual');
     if (temario) {
-        const semanaData = temario.semanas.find(s => s.numero === semana);
-        document.getElementById('tareaTemaActual').textContent = semanaData ? semanaData.tema : 'Sin tema';
+        const semanaData = temario.semanas?.find(s => Number(s.numero) === Number(semana));
+        if (elTema) {
+            elTema.textContent = semanaData ? (semanaData.tema || 'Sin tema') : 'Sin tema para esta semana';
+        }
     } else {
-        document.getElementById('tareaTemaActual').textContent = '⚠️ Temario no disponible';
+        if (elTema) {
+            elTema.textContent = '⚠️ Temario no disponible';
+        }
     }
 }
 
@@ -22127,7 +22164,7 @@ function iniciarInfoTareaTiempoReal(estudianteId) {
 // 22. ENVIAR TAREA - SUBE A FIREBASE
 // =====================================================
 
-function enviarTarea() {
+async function enviarTarea() {
     const select = document.getElementById('selectorEstudianteEnc');
     if (!select || !select.value) {
         alert('⚠️ Selecciona un estudiante primero');
@@ -22146,7 +22183,7 @@ function enviarTarea() {
     const file = fileInput.files[0];
     const reader = new FileReader();
 
-    reader.onload = function(e) {
+    reader.onload = async function(e) {
         const fileData = e.target.result;
         const fileName = file.name;
 
@@ -22163,32 +22200,53 @@ function enviarTarea() {
 
         const instrumentoSeleccionado = encargadoInstrumentoSeleccionado || estudiante.musical?.instrumentoPrincipal || '';
 
-     const semanaActual = calcularSemanaActualEstudiante(estudiante);
+        // 🔥 AWAIT obligatorio
+        const semanaActual = await calcularSemanaActualEstudiante(estudiante);
+
+        console.log('📝 Semana al enviar tarea:', semanaActual);
 
         let tema = 'Sin tema';
         let ponderacion = 0;
 
-        const temarios = JSON.parse(localStorage.getItem('temarios') || '[]');
+        let temarios = JSON.parse(localStorage.getItem('temarios') || '[]');
+
+        if (temarios.length === 0 && window.db) {
+            try {
+                const snapshot = await window.db.collection('temarios').get();
+                snapshot.forEach(doc => {
+                    temarios.push({ id: doc.id, ...doc.data() });
+                });
+                localStorage.setItem('temarios', JSON.stringify(temarios));
+            } catch (err) {
+                console.error('❌ Error cargando temarios:', err);
+            }
+        }
+
         const instrumento = encargadoInstrumentoSeleccionado || estudiante.musical?.instrumentoPrincipal;
         const nivel = estudiante.estudiante?.nivel;
-        const temario = temarios.find(t => t.instrumento === instrumento && t.nivel === nivel);
+
+        const normalizar = (str) => String(str || '').toLowerCase().trim();
+        const temario = temarios.find(t =>
+            normalizar(t.instrumento) === normalizar(instrumento) &&
+            normalizar(t.nivel) === normalizar(nivel)
+        );
 
         if (temario) {
-            const semanaData = temario.semanas.find(s => s.numero === semana);
+            const semanaData = temario.semanas?.find(s => Number(s.numero) === Number(semanaActual));
             if (semanaData) {
-                tema = semanaData.tema;
-                ponderacion = semanaData.ponderacion;
+                tema = semanaData.tema || 'Sin tema';
+                ponderacion = semanaData.ponderacion || 0;
             }
         }
 
         const tareas = JSON.parse(localStorage.getItem('tareasSubidas') || '[]');
-        
+
         const tarea = {
-            id: `tarea_${estudianteId}_${semana}_${Date.now()}`,
+            id: `tarea_${estudianteId}_${semanaActual}_${Date.now()}`,
             estudianteId: estudianteId,
             estudianteNombre: estudiante.estudiante.nombre,
             instrumento: instrumentoSeleccionado,
-            semana: semana,
+            semana: semanaActual,
             tema: tema,
             ponderacion: ponderacion,
             nombreArchivo: fileName,
@@ -22206,13 +22264,15 @@ function enviarTarea() {
         if (window.db) {
             window.db.collection('tareas').doc(tarea.id).set(tarea)
                 .then(() => console.log('☁️ Tarea guardada en Firebase con instrumento:', instrumentoSeleccionado))
-                .catch(e => console.error('❌ Error:', e));
+                .catch(err => console.error('❌ Error:', err));
         }
 
         alert('✅ Tarea enviada correctamente');
         fileInput.value = '';
-        document.getElementById('nombreArchivoSeleccionado').textContent = '';
-        document.getElementById('comentarioTarea').value = '';
+        const elNombre = document.getElementById('nombreArchivoSeleccionado');
+        if (elNombre) elNombre.textContent = '';
+        const elComentario = document.getElementById('comentarioTarea');
+        if (elComentario) elComentario.value = '';
     };
 
     reader.readAsDataURL(file);
@@ -22880,31 +22940,31 @@ function calcularSemanaPorCalendario(estudiante) {
     }
 }
 
-// 🔥 Función que usa el Bloque 6: delega a la función maestra
 async function calcularSemanaActualEstudiante(estudiante) {
     if (!estudiante) return 1;
 
-    const idEst = String(estudiante.idOriginal || estudiante.id || estudiante.studentId || '');
-    if (!idEst) return 1;
+    const idEst = String(
+        estudiante.idOriginal ||
+        estudiante.studentId ||
+        estudiante.id ||
+        ''
+    ).trim();
 
-    // ✅ Si Firebase no está disponible, usar calendario (NO devolver 1)
-    if (!window.db) {
-        console.warn('⚠️ Firebase no disponible, usando calendario');
-        return calcularSemanaPorCalendario(estudiante);
-    }
+    if (!idEst) return calcularSemanaPorCalendario(estudiante);
+    if (!window.db) return calcularSemanaPorCalendario(estudiante);
 
     try {
-        // ✅ Solo traer las asistencias de ESTE estudiante
-        const snapshot = await window.db.collection('asistencia')
-            .where('studentId', '==', idEst)
-            .get();
+        // 🔥 Traer TODAS y filtrar en cliente (evita string vs number)
+        const snapshot = await window.db.collection('asistencia').get();
 
         let asistencias = 0;
         snapshot.forEach(doc => {
             const data = doc.data();
-            // ✅ Contar presente y reposicion (sin filtrar por instrumento)
-            if (data.estado === 'presente' || data.estado === 'reposicion') {
-                asistencias++;
+            const sid = String(data.studentId || '').trim();
+            if (sid === idEst) {
+                if (data.estado === 'presente' || data.estado === 'reposicion') {
+                    asistencias++;
+                }
             }
         });
 
@@ -22915,12 +22975,11 @@ async function calcularSemanaActualEstudiante(estudiante) {
         if (semana < 1) semana = 1;
         if (semana > 44) semana = 44;
 
-        console.log(`📊 Semana calculada: ${asistencias} asistencias → Semana ${semana}`);
+        console.log(`📊 ${asistencias} asistencias / divisor ${divisor} → Semana ${semana}`);
         return semana;
 
-    } catch(e) {
-        console.error('❌ Error calculando semana, usando calendario:', e);
-        // ✅ Si falla, usar calendario (NO devolver 1)
+    } catch (e) {
+        console.error('❌ Error:', e);
         return calcularSemanaPorCalendario(estudiante);
     }
 }
