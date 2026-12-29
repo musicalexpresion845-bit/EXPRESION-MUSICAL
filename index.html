@@ -22887,19 +22887,23 @@ async function calcularSemanaActualEstudiante(estudiante) {
     const idEst = String(estudiante.idOriginal || estudiante.id || estudiante.studentId || '');
     if (!idEst) return 1;
 
+    // ✅ Si Firebase no está disponible, usar calendario (NO devolver 1)
     if (!window.db) {
-        console.warn('Firebase no disponible');
-        return 1;
+        console.warn('⚠️ Firebase no disponible, usando calendario');
+        return calcularSemanaPorCalendario(estudiante);
     }
 
     try {
-        const snapshot = await window.db.collection('asistencia').get();
+        // ✅ Solo traer las asistencias de ESTE estudiante
+        const snapshot = await window.db.collection('asistencia')
+            .where('studentId', '==', idEst)
+            .get();
 
         let asistencias = 0;
         snapshot.forEach(doc => {
             const data = doc.data();
-            if (String(data.studentId) === idEst &&
-                (data.estado === 'presente' || data.estado === 'reposicion')) {
+            // ✅ Contar presente y reposicion (sin filtrar por instrumento)
+            if (data.estado === 'presente' || data.estado === 'reposicion') {
                 asistencias++;
             }
         });
@@ -22911,10 +22915,13 @@ async function calcularSemanaActualEstudiante(estudiante) {
         if (semana < 1) semana = 1;
         if (semana > 44) semana = 44;
 
+        console.log(`📊 Semana calculada: ${asistencias} asistencias → Semana ${semana}`);
         return semana;
+
     } catch(e) {
-        console.error('Error calculando semana:', e);
-        return 1;
+        console.error('❌ Error calculando semana, usando calendario:', e);
+        // ✅ Si falla, usar calendario (NO devolver 1)
+        return calcularSemanaPorCalendario(estudiante);
     }
 }
 
