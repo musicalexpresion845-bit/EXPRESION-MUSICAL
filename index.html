@@ -20910,6 +20910,84 @@ function renderizarMaterial(material) {
     `;
 }
 
+  // =====================================================
+// 🔥 SINCRONIZAR DATOS DESDE FIREBASE
+// =====================================================
+
+async function sincronizarDatosDesdeFirebase() {
+    // 🔥 Si ya sincronizamos en esta sesión, no hacer nada
+    if (sessionStorage.getItem('datosSincronizados') === 'true') {
+        console.log('ℹ️ Datos ya sincronizados en esta sesión');
+        return true;
+    }
+
+    console.log('☁️ Sincronizando datos desde Firebase...');
+
+    if (!window.db) {
+        console.warn('⚠️ Firebase no disponible');
+        return false;
+    }
+
+    try {
+        // 1. Inscripciones (solo si está vacío)
+        const inscriptionsLocal = JSON.parse(localStorage.getItem('inscriptions') || '[]');
+        if (inscriptionsLocal.length === 0) {
+            console.log('📥 Descargando inscriptions...');
+            const snapIns = await window.db.collection('inscripciones').get();
+            const inscriptions = [];
+            snapIns.forEach(doc => {
+                inscriptions.push({ id: doc.id, ...doc.data() });
+            });
+            localStorage.setItem('inscriptions', JSON.stringify(inscriptions));
+            console.log(`✅ ${inscriptions.length} inscripciones`);
+        }
+
+        // 2. Temarios (solo si está vacío)
+        const temariosLocal = JSON.parse(localStorage.getItem('temarios') || '[]');
+        if (temariosLocal.length === 0) {
+            console.log('📥 Descargando temarios...');
+            const snapTem = await window.db.collection('temarios').get();
+            const temarios = [];
+            snapTem.forEach(doc => {
+                temarios.push({ id: doc.id, ...doc.data() });
+            });
+            localStorage.setItem('temarios', JSON.stringify(temarios));
+            console.log(`✅ ${temarios.length} temarios`);
+        }
+
+        // 3. Clases virtuales (solo si está vacío)
+        const clasesLocal = JSON.parse(localStorage.getItem('clasesVirtuales') || '[]');
+        if (clasesLocal.length === 0) {
+            console.log('📥 Descargando clasesVirtuales...');
+            const snapClases = await window.db.collection('clasesVirtuales').get();
+            const clases = [];
+            snapClases.forEach(doc => {
+                clases.push({ id: doc.id, ...doc.data() });
+            });
+            localStorage.setItem('clasesVirtuales', JSON.stringify(clases));
+            console.log(`✅ ${clases.length} clases`);
+        }
+
+        // 4. Pagos (solo si no existe)
+        if (!localStorage.getItem('datosPagos')) {
+            console.log('📥 Descargando pagos...');
+            const docPagos = await window.db.collection('pagos').doc('global').get();
+            if (docPagos.exists) {
+                localStorage.setItem('datosPagos', JSON.stringify(docPagos.data()));
+                console.log('✅ Pagos');
+            }
+        }
+
+        sessionStorage.setItem('datosSincronizados', 'true');
+        console.log('✅ Sincronización completa');
+        return true;
+
+    } catch (e) {
+        console.error('❌ Error sincronizando:', e);
+        return false;
+    }
+}
+  
 // =====================================================
 // 1. CARGAR SELECTOR DE ESTUDIANTES PARA ENCARGADO
 // =====================================================
@@ -20922,28 +21000,32 @@ function cargarSelector() {
         console.warn('⚠️ No se encontró usuario encargado');
         return;
     }
-    const userData = JSON.parse(localStorage.getItem('currentUser') || '{}');
-    cargarSelectorTiempoReal(userData);
-    if (window.db) {
-        window.db.collection('usuarios').doc(username).get()
-            .then((doc) => {
-                if (doc.exists) {
-                    const userDataFirebase = doc.data();
-                    console.log('☁️ Datos del encargado desde Firebase:', userDataFirebase);
-                    const current = JSON.parse(localStorage.getItem('currentUser') || '{}');
-                    if (JSON.stringify(current.estudiantesIds) !== JSON.stringify(userDataFirebase.estudiantesIds)) {
-                        localStorage.setItem('currentUser', JSON.stringify(userDataFirebase));
-                        cargarSelectorTiempoReal(userDataFirebase);
+
+    // 🔥 PRIMERO sincronizar datos desde Firebase
+    sincronizarDatosDesdeFirebase().then(() => {
+        const userData = JSON.parse(localStorage.getItem('currentUser') || '{}');
+        cargarSelectorTiempoReal(userData);
+
+        if (window.db) {
+            window.db.collection('usuarios').doc(username).get()
+                .then((doc) => {
+                    if (doc.exists) {
+                        const userDataFirebase = doc.data();
+                        console.log('☁️ Datos del encargado desde Firebase:', userDataFirebase);
+                        const current = JSON.parse(localStorage.getItem('currentUser') || '{}');
+                        if (JSON.stringify(current.estudiantesIds) !== JSON.stringify(userDataFirebase.estudiantesIds)) {
+                            localStorage.setItem('currentUser', JSON.stringify(userDataFirebase));
+                            cargarSelectorTiempoReal(userDataFirebase);
+                        }
                     }
-                }
-            })
-            .catch((error) => {
-                console.error('❌ Error cargando desde Firebase:', error);
-            });
-    }
+                })
+                .catch((error) => {
+                    console.error('❌ Error cargando desde Firebase:', error);
+                });
+        }
+    });
 }
 window.cargarSelector = cargarSelector;
-
 // =====================================================
 // 2. FUNCIONES PARA ABRIR/CERRAR MENÚ HAMBURGUESA
 // =====================================================
