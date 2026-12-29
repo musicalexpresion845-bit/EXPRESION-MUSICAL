@@ -26180,32 +26180,6 @@ let notasEnMemoria = [];
 const STATE_KEY = 'subirNotasState';
 const STATE_EXPIRACION = 7200000;
 
-// =====================================================
-// 🔥 CACHÉ DE SEMANAS (síncrono)
-// =====================================================
-const _cacheSemanasNotas = new Map();
-
-function calcularSemanaActualEstudiante(estudiante) {
-    if (!estudiante) return 1;
-    const id = String(estudiante.idOriginal || estudiante.id || estudiante.studentId || '');
-    if (!id) return 1;
-    if (_cacheSemanasNotas.has(id)) return _cacheSemanasNotas.get(id);
-    try {
-        const historial = JSON.parse(localStorage.getItem('historialAsistencia') || '[]');
-        const mias = historial.filter(r => String(r.studentId) === id);
-        const asistencias = mias.filter(r =>
-            r.estado === 'presente' || r.estado === 'reposicion'
-        ).length;
-        const diasClase = estudiante.academico?.dias?.length || 1;
-        const divisor = diasClase >= 2 ? 2 : 1;
-        let semana = Math.floor(asistencias / divisor) + 1;
-        if (semana < 1) semana = 1;
-        if (semana > 44) semana = 44;
-        _cacheSemanasNotas.set(id, semana);
-        return semana;
-    } catch(e) { return 1; }
-}
-window.calcularSemanaActualEstudiante = calcularSemanaActualEstudiante;
 
 // =====================================================
 // ESTADO UI
